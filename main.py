@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Render a one-page world-news summary for 5 December 2026.
+"""Render a deterministic one-page world-news poster for 5 December 2026.
 
-Standard library only.  The image is a deterministic 1024x1024 PNG built from
-a small hand-rolled bitmap font and flat polygon/rectangle pictograms.
+The program uses only the Python standard library.  It draws into an RGB
+canvas, embeds a compact 5x7 bitmap font, and writes a valid PNG with a
+hand-rolled encoder.  Output is placed in OUT_DIR (default: /output).
 """
 
 import math
@@ -10,165 +11,220 @@ import os
 import struct
 import zlib
 
-# ---------------------------------------------------------------------------
-# Canvas / palette
-# ---------------------------------------------------------------------------
+W = 1024
+H = 1024
+OUT_NAME = "world-news-2026-12-05.png"
 
-W = H = 1024
-
-NAVY = (15, 27, 44)
-INK = (27, 34, 48)
-CREAM = (245, 241, 231)
-PAPER = (246, 243, 235)
+PAPER = (244, 239, 229)
+CARD = (255, 252, 245)
+INK = (22, 31, 43)
+NAVY = (16, 26, 43)
+RED = (185, 28, 28)
+GOLD = (244, 193, 68)
 WHITE = (255, 255, 255)
-RED = (193, 18, 46)
-AMBER = (243, 181, 41)
-GRAY = (78, 86, 99)
-SHADOW = (224, 218, 205)
+MUTED = (91, 101, 116)
+SUB = (69, 82, 100)
+RULE = (42, 52, 66)
+SHADOW = (213, 205, 190)
 
-
-def mix(c1, c2, t):
-    """Linear blend, t=0 -> c1, t=1 -> c2."""
-    return tuple(int(round(a + (b - a) * t)) for a, b in zip(c1, c2))
+IMG = bytearray(W * H * 3)
 
 
 # ---------------------------------------------------------------------------
-# Tiny 5x7 bitmap font
+# Primitive drawing
 # ---------------------------------------------------------------------------
 
-G = {
-    " ": [".....", ".....", ".....", ".....", ".....", ".....", "....."],
-    "A": [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
-    "B": ["####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."],
-    "C": [".####", "#....", "#....", "#....", "#....", "#....", ".####"],
-    "D": ["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."],
-    "E": ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
-    "F": ["#####", "#....", "#....", "####.", "#....", "#....", "#...."],
-    "G": [".####", "#....", "#....", "#.###", "#...#", "#...#", ".####"],
-    "H": ["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
-    "I": ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "#####"],
-    "J": ["..###", "...#.", "...#.", "...#.", "...#.", "#..#.", ".##.."],
-    "K": ["#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"],
-    "L": ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
-    "M": ["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"],
-    "N": ["#...#", "##..#", "#.#.#", "#..##", "#...#", "#...#", "#...#"],
-    "O": [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
-    "P": ["####.", "#...#", "#...#", "####.", "#....", "#....", "#...."],
-    "Q": [".###.", "#...#", "#...#", "#...#", "#.#.#", "#..#.", ".##.#"],
-    "R": ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
-    "S": [".####", "#....", "#....", ".###.", "....#", "....#", "####."],
-    "T": ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
-    "U": ["#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
-    "V": ["#...#", "#...#", "#...#", "#...#", "#...#", ".#.#.", "..#.."],
-    "W": ["#...#", "#...#", "#...#", "#.#.#", "#.#.#", "##.##", "#...#"],
-    "X": ["#...#", "#...#", ".#.#.", "..#..", ".#.#.", "#...#", "#...#"],
-    "Y": ["#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."],
-    "Z": ["#####", "....#", "...#.", "..#..", ".#...", "#....", "#####"],
-    "0": [".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."],
-    "1": ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."],
-    "2": [".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"],
-    "3": ["#####", "...#.", "..#..", "...#.", "....#", "#...#", ".###."],
-    "4": ["...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."],
-    "5": ["#####", "#....", "####.", "....#", "....#", "#...#", ".###."],
-    "6": ["..##.", ".#...", "#....", "####.", "#...#", "#...#", ".###."],
-    "7": ["#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."],
-    "8": [".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."],
-    "9": [".###.", "#...#", "#...#", ".####", "....#", "...#.", ".##.."],
-    ".": [".....", ".....", ".....", ".....", ".....", ".##..", ".##.."],
-    ",": [".....", ".....", ".....", ".....", ".##..", ".##..", ".#..."],
-    ":": [".....", ".##..", ".##..", ".....", ".##..", ".##..", "....."],
-    ";": [".....", ".##..", ".##..", ".....", ".##..", ".##..", ".#..."],
-    "'": [".##..", ".##..", ".#...", ".....", ".....", ".....", "....."],
-    "-": [".....", ".....", ".....", "#####", ".....", ".....", "....."],
-    "/": ["....#", "...#.", "...#.", "..#..", ".#...", ".#...", "#...."],
-    "|": [".....", "..#..", "..#..", "..#..", "..#..", "..#..", "....."],
-    "+": [".....", "..#..", "..#..", "#####", "..#..", "..#..", "....."],
-    "!": ["..#..", "..#..", "..#..", "..#..", "..#..", ".....", "..#.."],
-    "?": [".###.", "#...#", "....#", "...#.", "..#..", ".....", "..#.."],
-    "(": ["...#.", "..#..", ".#...", ".#...", ".#...", "..#..", "...#."],
-    ")": [".#...", "..#..", "...#.", "...#.", "...#.", "..#..", ".#..."],
+def put_pixel(x, y, color):
+    if 0 <= x < W and 0 <= y < H:
+        i = (y * W + x) * 3
+        IMG[i] = color[0]
+        IMG[i + 1] = color[1]
+        IMG[i + 2] = color[2]
+
+
+def fill_rect(x, y, w, h, color):
+    x0 = max(0, int(x))
+    y0 = max(0, int(y))
+    x1 = min(W, int(x + w))
+    y1 = min(H, int(y + h))
+    if x1 <= x0 or y1 <= y0:
+        return
+    row = bytes(color) * (x1 - x0)
+    for yy in range(y0, y1):
+        start = (yy * W + x0) * 3
+        IMG[start:start + len(row)] = row
+
+
+def draw_rect_outline(x, y, w, h, color, t=2):
+    fill_rect(x, y, w, t, color)
+    fill_rect(x, y + h - t, w, t, color)
+    fill_rect(x, y, t, h, color)
+    fill_rect(x + w - t, y, t, h, color)
+
+
+def fill_circle(cx, cy, r, color):
+    x0 = int(math.floor(cx - r))
+    x1 = int(math.ceil(cx + r))
+    y0 = int(math.floor(cy - r))
+    y1 = int(math.ceil(cy + r))
+    rr = r * r
+    for yy in range(y0, y1 + 1):
+        dy = yy + 0.5 - cy
+        if abs(dy) > r:
+            continue
+        dx = math.sqrt(max(0.0, rr - dy * dy))
+        xa = int(math.ceil(cx - dx - 0.5))
+        xb = int(math.floor(cx + dx - 0.5))
+        if xb >= xa:
+            fill_rect(xa, yy, xb - xa + 1, 1, color)
+
+
+def fill_poly(points, color):
+    pts = [(float(px), float(py)) for px, py in points]
+    if len(pts) < 3:
+        return
+    y_min = max(0, int(math.floor(min(py for _, py in pts))))
+    y_max = min(H - 1, int(math.ceil(max(py for _, py in pts))))
+    n = len(pts)
+    for yy in range(y_min, y_max + 1):
+        sy = yy + 0.5
+        xs = []
+        for i in range(n):
+            x1, y1 = pts[i]
+            x2, y2 = pts[(i + 1) % n]
+            if (y1 <= sy < y2) or (y2 <= sy < y1):
+                xs.append(x1 + (sy - y1) * (x2 - x1) / (y2 - y1))
+        if len(xs) < 2:
+            continue
+        xs.sort()
+        for j in range(0, len(xs) - 1, 2):
+            xa = int(math.ceil(xs[j] - 0.5))
+            xb = int(math.floor(xs[j + 1] - 0.5))
+            if xb >= xa:
+                fill_rect(xa, yy, xb - xa + 1, 1, color)
+
+
+def draw_line(x1, y1, x2, y2, color, width=1):
+    x1 = int(round(x1))
+    y1 = int(round(y1))
+    x2 = int(round(x2))
+    y2 = int(round(y2))
+    dx = abs(x2 - x1)
+    sx = 1 if x1 < x2 else -1
+    dy = -abs(y2 - y1)
+    sy = 1 if y1 < y2 else -1
+    err = dx + dy
+    half = max(0, width // 2)
+    while True:
+        if width <= 1:
+            put_pixel(x1, y1, color)
+        else:
+            fill_rect(x1 - half, y1 - half, width, width, color)
+        if x1 == x2 and y1 == y2:
+            break
+        e2 = 2 * err
+        if e2 >= dy:
+            err += dy
+            x1 += sx
+        if e2 <= dx:
+            err += dx
+            y1 += sy
+
+
+def regular_polygon(cx, cy, radius, sides, start_deg=0.0):
+    pts = []
+    for i in range(sides):
+        a = math.radians(start_deg + i * 360.0 / sides)
+        pts.append((cx + radius * math.cos(a), cy + radius * math.sin(a)))
+    return pts
+
+
+def fill_wedge(cx, cy, inner, outer, start_deg, end_deg, color, steps=24):
+    pts = []
+    for i in range(steps + 1):
+        a = math.radians(start_deg + (end_deg - start_deg) * i / steps)
+        pts.append((cx + outer * math.cos(a), cy + outer * math.sin(a)))
+    for i in range(steps, -1, -1):
+        a = math.radians(start_deg + (end_deg - start_deg) * i / steps)
+        pts.append((cx + inner * math.cos(a), cy + inner * math.sin(a)))
+    fill_poly(pts, color)
+
+
+def star_polygon(cx, cy, outer, inner, points=8, start_deg=-90.0):
+    pts = []
+    for i in range(points * 2):
+        r = outer if i % 2 == 0 else inner
+        a = math.radians(start_deg + i * 180.0 / points)
+        pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+    return pts
+
+
+def blend(c1, c2, amount):
+    anti = 1.0 - amount
+    return (
+        int(c1[0] * anti + c2[0] * amount),
+        int(c1[1] * anti + c2[1] * amount),
+        int(c1[2] * anti + c2[2] * amount),
+    )
+
+
+# ---------------------------------------------------------------------------
+# 5x7 bitmap font
+# ---------------------------------------------------------------------------
+
+FONT = {
+    " ": ("00000", "00000", "00000", "00000", "00000", "00000", "00000"),
+    "A": ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "B": ("11110", "10001", "10001", "11110", "10001", "10001", "11110"),
+    "C": ("01110", "10001", "10000", "10000", "10000", "10001", "01110"),
+    "D": ("11110", "10001", "10001", "10001", "10001", "10001", "11110"),
+    "E": ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
+    "F": ("11111", "10000", "10000", "11110", "10000", "10000", "10000"),
+    "G": ("01110", "10001", "10000", "10111", "10001", "10001", "01111"),
+    "H": ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "I": ("11111", "00100", "00100", "00100", "00100", "00100", "11111"),
+    "J": ("00111", "00010", "00010", "00010", "10010", "10010", "01100"),
+    "K": ("10001", "10010", "10100", "11000", "10100", "10010", "10001"),
+    "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
+    "M": ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
+    "N": ("10001", "11001", "10101", "10011", "10001", "10001", "10001"),
+    "O": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
+    "Q": ("01110", "10001", "10001", "10001", "10101", "10010", "01101"),
+    "R": ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
+    "S": ("01111", "10000", "10000", "01110", "00001", "00001", "11110"),
+    "T": ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
+    "U": ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "V": ("10001", "10001", "10001", "10001", "10001", "01010", "00100"),
+    "W": ("10001", "10001", "10001", "10101", "10101", "11011", "10001"),
+    "X": ("10001", "10001", "01010", "00100", "01010", "10001", "10001"),
+    "Y": ("10001", "10001", "01010", "00100", "00100", "00100", "00100"),
+    "Z": ("11111", "00001", "00010", "00100", "01000", "10000", "11111"),
+    "0": ("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
+    "1": ("00100", "01100", "00100", "00100", "00100", "00100", "01110"),
+    "2": ("01110", "10001", "00001", "00010", "00100", "01000", "11111"),
+    "3": ("11111", "00010", "00100", "00010", "00001", "10001", "01110"),
+    "4": ("00010", "00110", "01010", "10010", "11111", "00010", "00010"),
+    "5": ("11111", "10000", "11110", "00001", "00001", "10001", "01110"),
+    "6": ("00110", "01000", "10000", "11110", "10001", "10001", "01110"),
+    "7": ("11111", "00001", "00010", "00100", "01000", "01000", "01000"),
+    "8": ("01110", "10001", "10001", "01110", "10001", "10001", "01110"),
+    "9": ("01110", "10001", "10001", "01111", "00001", "00010", "01100"),
+    ".": ("00000", "00000", "00000", "00000", "00000", "01100", "01100"),
+    ",": ("00000", "00000", "00000", "00000", "01100", "01100", "00100"),
+    "-": ("00000", "00000", "00000", "11111", "00000", "00000", "00000"),
+    "/": ("00001", "00010", "00010", "00100", "01000", "01000", "10000"),
+    ":": ("00000", "01100", "01100", "00000", "01100", "01100", "00000"),
+    ";": ("00000", "01100", "01100", "00000", "01100", "01100", "00100"),
+    "!": ("00100", "00100", "00100", "00100", "00100", "00000", "00100"),
+    "?": ("01110", "10001", "00001", "00010", "00100", "00000", "00100"),
+    "'": ("00100", "00100", "00000", "00000", "00000", "00000", "00000"),
+    "&": ("01100", "10010", "10100", "01000", "10101", "10010", "01101"),
+    "+": ("00000", "00100", "00100", "11111", "00100", "00100", "00000"),
+    "%": ("11001", "11010", "00100", "01000", "10110", "00110", "00000"),
+    "(": ("00010", "00100", "01000", "01000", "01000", "00100", "00010"),
+    ")": ("01000", "00100", "00010", "00010", "00010", "00100", "01000"),
 }
-
-FONT = G
-
-
-# ---------------------------------------------------------------------------
-# Pixel buffer helpers
-# ---------------------------------------------------------------------------
-
-class Canvas:
-    def __init__(self, width, height, bg):
-        self.w = width
-        self.h = height
-        self.stride = width * 3
-        self.buf = bytearray(bg * (width * height))
-
-    def px(self, x, y, c):
-        if 0 <= x < self.w and 0 <= y < self.h:
-            i = y * self.stride + x * 3
-            self.buf[i] = c[0]
-            self.buf[i + 1] = c[1]
-            self.buf[i + 2] = c[2]
-
-    def rect(self, x, y, w, h, c):
-        x0 = max(0, x)
-        y0 = max(0, y)
-        x1 = min(self.w, x + w)
-        y1 = min(self.h, y + h)
-        if x0 >= x1 or y0 >= y1:
-            return
-        row = bytes(c) * (x1 - x0)
-        for yy in range(y0, y1):
-            i = yy * self.stride + x0 * 3
-            self.buf[i:i + len(row)] = row
-
-    def hline(self, x0, x1, y, c):
-        if x1 < x0:
-            x0, x1 = x1, x0
-        self.rect(x0, y, x1 - x0 + 1, 1, c)
-
-    def circle(self, cx, cy, r, c):
-        if r <= 0:
-            return
-        r2 = r * r
-        for dy in range(-r, r + 1):
-            span = int(math.isqrt(max(0, r2 - dy * dy)))
-            self.hline(cx - span, cx + span, cy + dy, c)
-
-    def polygon(self, pts, c):
-        if len(pts) < 3:
-            return
-        ys = [p[1] for p in pts]
-        y0 = max(0, int(math.floor(min(ys))))
-        y1 = min(self.h - 1, int(math.ceil(max(ys))))
-        n = len(pts)
-        for y in range(y0, y1 + 1):
-            sy = y + 0.5
-            xs = []
-            for i in range(n):
-                x1, y1p = pts[i]
-                x2, y2p = pts[(i + 1) % n]
-                if (y1p <= sy < y2p) or (y2p <= sy < y1p):
-                    xs.append(x1 + (sy - y1p) * (x2 - x1) / (y2p - y1p))
-            if not xs:
-                continue
-            xs.sort()
-            for j in range(0, len(xs) - 1, 2):
-                xa = int(math.ceil(xs[j] - 0.5))
-                xb = int(math.floor(xs[j + 1] - 0.5))
-                if xb >= xa:
-                    self.hline(xa, xb, y, c)
-
-    def thick_line(self, x0, y0, x1, y1, t, c):
-        steps = max(abs(x1 - x0), abs(y1 - y0), 1)
-        r = max(0, t // 2)
-        for i in range(steps + 1):
-            x = int(round(x0 + (x1 - x0) * i / steps))
-            y = int(round(y0 + (y1 - y0) * i / steps))
-            if r:
-                self.circle(x, y, r, c)
-            else:
-                self.px(x, y, c)
 
 
 def text_width(text, scale):
@@ -177,437 +233,435 @@ def text_width(text, scale):
     return (len(text) * 6 - 1) * scale
 
 
-def draw_text(cv, text, x, y, scale, color):
-    cx = x
-    for ch in text.upper():
-        glyph = FONT.get(ch, FONT["?"])
-        for gy, row in enumerate(glyph):
-            for gx, bit in enumerate(row):
-                if bit == "#":
-                    cv.rect(cx + gx * scale, y + gy * scale, scale, scale, color)
+def draw_text(x, y, text, scale, color):
+    text = text.upper()
+    cx = int(round(x))
+    cy = int(round(y))
+    for ch in text:
+        glyph = FONT.get(ch)
+        if glyph is None:
+            raise ValueError("unsupported glyph: %r" % ch)
+        for row in range(7):
+            bits = glyph[row]
+            for col in range(5):
+                if bits[col] == "1":
+                    fill_rect(cx + col * scale, cy + row * scale, scale, scale, color)
         cx += 6 * scale
+    return text_width(text, scale)
 
 
-def wrap_text(text, max_chars, max_lines=None):
-    """Wrap on explicit newlines and spaces.  Raises if it will not fit."""
-    out = []
-    for para in text.upper().split("\n"):
-        words = para.split()
-        if not words:
-            continue
-        line = ""
-        for word in words:
-            while len(word) > max_chars:
-                if line:
-                    out.append(line)
-                    line = ""
-                out.append(word[:max_chars])
-                word = word[max_chars:]
-            if not word:
-                continue
-            trial = word if not line else line + " " + word
-            if len(trial) <= max_chars:
-                line = trial
-            else:
-                if line:
-                    out.append(line)
-                line = word
-        if line:
-            out.append(line)
-    if max_lines is not None and len(out) > max_lines:
-        raise ValueError("text needs %d lines, max %d: %r" % (len(out), max_lines, text))
-    return out
-
-
-def draw_lines(cv, lines, x, y, scale, line_h, color, max_px):
-    yy = y
-    for line in lines:
-        width = text_width(line, scale)
-        if width > max_px:
-            raise ValueError("line too wide (%d > %d): %r" % (width, max_px, line))
-        draw_text(cv, line, x, yy, scale, color)
-        yy += line_h
-    return yy
+def require_fit(text, scale, max_width, where):
+    w = text_width(text, scale)
+    if w > max_width:
+        raise ValueError("%s text too wide: %r (%d > %d)" % (where, text, w, max_width))
+    return w
 
 
 # ---------------------------------------------------------------------------
-# Pictograms (all are flat shapes drawn inside a tinted circular panel)
+# Pictograms (all drawn in a 100x100 local frame)
 # ---------------------------------------------------------------------------
 
-def icon_panel(cv, cx, cy, r, accent):
-    tint = mix(accent, WHITE, 0.86)
-    cv.circle(cx, cy, r, accent)
-    cv.circle(cx, cy, r - 2, tint)
-    return tint
+def icon_jet(ox, oy):
+    fill_rect(ox, oy, 100, 100, (219, 234, 254))
+    fill_rect(ox, oy + 80, 100, 20, (147, 197, 253))
+    for wx in range(0, 100, 20):
+        draw_line(ox + wx, oy + 89, ox + wx + 11, oy + 89, (219, 234, 254), 2)
+    draw_line(ox + 6, oy + 24, ox + 25, oy + 19, WHITE, 2)
+    draw_line(ox + 62, oy + 14, ox + 82, oy + 10, WHITE, 2)
+    navy = (28, 43, 67)
+    # Top-down fighter silhouette.
+    fill_poly([(ox + 46, oy + 7), (ox + 54, oy + 7), (ox + 57, oy + 65),
+               (ox + 50, oy + 86), (ox + 43, oy + 65)], navy)
+    fill_poly([(ox + 46, oy + 34), (ox + 7, oy + 59), (ox + 11, oy + 68),
+               (ox + 46, oy + 52)], navy)
+    fill_poly([(ox + 54, oy + 34), (ox + 93, oy + 59), (ox + 89, oy + 68),
+               (ox + 54, oy + 52)], navy)
+    fill_poly([(ox + 46, oy + 64), (ox + 33, oy + 82), (ox + 38, oy + 88),
+               (ox + 46, oy + 76)], navy)
+    fill_poly([(ox + 54, oy + 64), (ox + 67, oy + 82), (ox + 62, oy + 88),
+               (ox + 54, oy + 76)], navy)
+    fill_poly([(ox + 48, oy + 21), (ox + 52, oy + 21), (ox + 53, oy + 34),
+               (ox + 50, oy + 38), (ox + 47, oy + 34)], (147, 197, 253))
+    # Impact burst beneath the jet.
+    fill_poly(star_polygon(ox + 20, oy + 82, 19, 8, 8), (249, 115, 22))
+    fill_poly(star_polygon(ox + 20, oy + 82, 11, 5, 8), (250, 204, 21))
+    fill_circle(ox + 20, oy + 82, 4, (185, 28, 28))
 
 
-def icon_jet(cv, cx, cy, c):
-    body = [(cx - 35, cy - 7), (cx + 22, cy - 7), (cx + 39, cy),
-            (cx + 22, cy + 7), (cx - 35, cy + 7)]
-    cv.polygon(body, c)
-    cv.polygon([(cx - 10, cy - 4), (cx + 10, cy - 4),
-                (cx + 2, cy - 30), (cx - 23, cy - 30)], c)
-    cv.polygon([(cx - 10, cy + 4), (cx + 10, cy + 4),
-                (cx + 2, cy + 30), (cx - 23, cy + 30)], c)
-    cv.polygon([(cx - 36, cy - 4), (cx - 20, cy - 4),
-                (cx - 27, cy - 22), (cx - 40, cy - 22)], c)
-    cv.polygon([(cx - 36, cy + 4), (cx - 20, cy + 4),
-                (cx - 27, cy + 22), (cx - 40, cy + 22)], c)
-    cv.circle(cx + 10, cy, 4, WHITE)
-    # simple sea waves to suggest "over strait"
-    for ox in (-24, -8, 8, 24):
-        cv.thick_line(cx + ox - 6, cy + 40, cx + ox, cy + 36, 2, c)
-        cv.thick_line(cx + ox, cy + 36, cx + ox + 6, cy + 40, 2, c)
+def icon_mine(ox, oy):
+    fill_rect(ox, oy, 100, 100, (254, 243, 199))
+    dark = (74, 44, 23)
+    fill_circle(ox + 50, oy + 43, 39, dark)
+    fill_rect(ox + 11, oy + 43, 78, 57, dark)
+    fill_circle(ox + 50, oy + 43, 29, (254, 243, 199))
+    fill_rect(ox + 21, oy + 43, 58, 57, (254, 243, 199))
+    # Rails and sleepers.
+    draw_line(ox + 27, oy + 100, ox + 38, oy + 74, (120, 53, 15), 4)
+    draw_line(ox + 73, oy + 100, ox + 62, oy + 74, (120, 53, 15), 4)
+    for yy in (78, 86, 94):
+        draw_line(ox + 30, oy + yy, ox + 70, oy + yy, (146, 64, 14), 2)
+    # Mine cart.
+    fill_poly([(ox + 34, oy + 63), (ox + 66, oy + 63),
+               (ox + 62, oy + 84), (ox + 38, oy + 84)], (146, 64, 14))
+    fill_rect(ox + 32, oy + 60, 36, 4, (120, 53, 15))
+    fill_circle(ox + 42, oy + 88, 8, (31, 41, 55))
+    fill_circle(ox + 42, oy + 88, 3, (229, 231, 235))
+    fill_circle(ox + 62, oy + 88, 8, (31, 41, 55))
+    fill_circle(ox + 62, oy + 88, 3, (229, 231, 235))
+    # Rough rocks above the cart lip.
+    fill_circle(ox + 41, oy + 58, 6, (120, 113, 108))
+    fill_circle(ox + 51, oy + 55, 7, (87, 83, 78))
+    fill_circle(ox + 61, oy + 59, 5, (168, 162, 158))
 
 
-def icon_warning(cv, cx, cy, c):
-    tint = mix(c, WHITE, 0.86)
-    outer = [(cx, cy - 31), (cx + 31, cy + 25), (cx - 31, cy + 25)]
-    cv.polygon(outer, c)
-    inner = [(cx, cy - 20), (cx + 22, cy + 18), (cx - 22, cy + 18)]
-    cv.polygon(inner, tint)
-    cv.rect(cx - 3, cy - 9, 6, 19, c)
-    cv.circle(cx, cy + 16, 4, c)
+def icon_tunnel(ox, oy):
+    fill_rect(ox, oy, 100, 100, (229, 231, 235))
+    # Concrete arch.
+    fill_circle(ox + 50, oy + 44, 38, (107, 114, 128))
+    fill_rect(ox + 12, oy + 44, 76, 56, (107, 114, 128))
+    fill_circle(ox + 50, oy + 44, 28, (17, 24, 39))
+    fill_rect(ox + 22, oy + 44, 56, 56, (17, 24, 39))
+    # Road and centre dashes.
+    fill_rect(ox + 23, oy + 78, 54, 22, (31, 41, 55))
+    for yy in (82, 90, 98):
+        fill_rect(ox + 48, oy + yy, 4, 5, (250, 204, 21))
+    # Fire and smoke in the tunnel.
+    fill_circle(ox + 37, oy + 24, 8, (75, 85, 99))
+    fill_circle(ox + 50, oy + 17, 10, (75, 85, 99))
+    fill_circle(ox + 63, oy + 25, 7, (75, 85, 99))
+    fill_poly([(ox + 24, oy + 93), (ox + 28, oy + 65), (ox + 35, oy + 80),
+               (ox + 40, oy + 57), (ox + 46, oy + 80), (ox + 52, oy + 66),
+               (ox + 58, oy + 93)], (249, 115, 22))
+    fill_poly([(ox + 30, oy + 93), (ox + 34, oy + 73), (ox + 39, oy + 84),
+               (ox + 43, oy + 68), (ox + 49, oy + 93)], (250, 204, 21))
+    fill_poly([(ox + 41, oy + 93), (ox + 45, oy + 79), (ox + 49, oy + 87),
+               (ox + 53, oy + 76), (ox + 57, oy + 93)], (254, 240, 138))
 
 
-def icon_flame(cv, cx, cy, c, inner):
-    outer = [(cx, cy - 34), (cx + 10, cy - 18), (cx + 20, cy - 10),
-             (cx + 24, cy + 2), (cx + 20, cy + 18), (cx + 10, cy + 30),
-             (cx - 10, cy + 30), (cx - 20, cy + 18), (cx - 24, cy + 2),
-             (cx - 18, cy - 12), (cx - 10, cy - 20)]
-    cv.polygon(outer, c)
-    cv.polygon([(cx, cy - 12), (cx + 9, cy + 2), (cx + 10, cy + 15),
-                (cx + 4, cy + 24), (cx - 4, cy + 24), (cx - 10, cy + 15),
-                (cx - 8, cy + 2)], inner)
-    # tunnel arch hint
-    cv.rect(cx - 28, cy + 30, 56, 4, c)
-    cv.rect(cx - 28, cy + 18, 4, 12, c)
-    cv.rect(cx + 24, cy + 18, 4, 12, c)
+def icon_whitehouse(ox, oy):
+    fill_rect(ox, oy, 100, 100, (219, 234, 254))
+    blue = (30, 58, 138)
+    # Flag.
+    draw_line(ox + 50, oy + 11, ox + 50, oy + 51, blue, 2)
+    fill_poly([(ox + 52, oy + 13), (ox + 72, oy + 19), (ox + 52, oy + 25)],
+              (185, 28, 28))
+    # Pediment.
+    fill_poly([(ox + 7, oy + 53), (ox + 50, oy + 29), (ox + 93, oy + 53)], blue)
+    fill_poly([(ox + 15, oy + 51), (ox + 50, oy + 34), (ox + 85, oy + 51)], WHITE)
+    # Main facade.
+    fill_rect(ox + 17, oy + 52, 66, 37, WHITE)
+    draw_rect_outline(ox + 17, oy + 52, 66, 37, blue, 2)
+    for cx in (25, 39, 53, 67, 81):
+        fill_rect(ox + cx, oy + 55, 2, 27, blue)
+    for cx in (21, 35, 49, 63, 77):
+        fill_rect(ox + cx, oy + 52, 8, 3, (191, 219, 254))
+    # Door and steps.
+    fill_rect(ox + 46, oy + 69, 8, 20, blue)
+    fill_rect(ox + 14, oy + 89, 72, 4, blue)
+    fill_rect(ox + 10, oy + 94, 80, 4, blue)
 
 
-def icon_helmet(cv, cx, cy, c, lamp):
-    dome = [(cx - 26, cy + 2)]
-    for i in range(19):
-        a = math.pi + math.pi * i / 18.0
-        dome.append((cx + 26 * math.cos(a), cy + 2 + 26 * math.sin(a)))
-    dome.append((cx + 26, cy + 2))
-    cv.polygon(dome, c)
-    cv.rect(cx - 32, cy + 0, 64, 9, c)
-    cv.circle(cx, cy + 9, 7, lamp)
-    cv.circle(cx, cy + 9, 3, WHITE)
-    # crossed pickaxes hint
-    cv.thick_line(cx - 20, cy + 24, cx + 20, cy + 40, 3, c)
-    cv.thick_line(cx + 20, cy + 24, cx - 20, cy + 40, 3, c)
+def icon_radiation(ox, oy):
+    fill_rect(ox, oy, 100, 100, (254, 240, 138))
+    ink = (17, 24, 39)
+    fill_circle(ox + 50, oy + 50, 44, ink)
+    fill_circle(ox + 50, oy + 50, 41, (254, 240, 138))
+    for center in (0, 120, 240):
+        fill_wedge(ox + 50, oy + 51, 12, 36, center - 29, center + 29, ink)
+    fill_circle(ox + 50, oy + 51, 12, ink)
+    fill_circle(ox + 50, oy + 51, 5, (254, 240, 138))
 
 
-def icon_scales(cv, cx, cy, c):
-    cv.rect(cx - 28, cy + 28, 56, 6, c)
-    cv.rect(cx - 3, cy - 26, 6, 56, c)
-    cv.circle(cx, cy - 26, 5, c)
-    cv.rect(cx - 34, cy - 20, 68, 5, c)
-    cv.rect(cx - 31, cy - 16, 2, 20, c)
-    cv.rect(cx + 29, cy - 16, 2, 20, c)
-    cv.polygon([(cx - 40, cy + 4), (cx - 20, cy + 4),
-                (cx - 24, cy + 16), (cx - 36, cy + 16)], c)
-    cv.polygon([(cx + 20, cy + 4), (cx + 40, cy + 4),
-                (cx + 36, cy + 16), (cx + 24, cy + 16)], c)
-    # gavel hint
-    cv.rect(cx + 16, cy + 24, 18, 6, c)
-    cv.rect(cx + 23, cy + 16, 4, 10, c)
-
-
-def star_points(cx, cy, r_out, r_in, points, rot=0.0):
-    pts = []
-    for i in range(points * 2):
-        r = r_out if i % 2 == 0 else r_in
-        a = rot + math.pi * i / points
-        pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
-    return pts
-
-
-def icon_document(cv, cx, cy, c, accent2):
-    cv.rect(cx - 24, cy - 31, 48, 62, WHITE)
-    cv.rect(cx - 24, cy - 31, 48, 2, c)
-    cv.rect(cx - 24, cy + 29, 48, 2, c)
-    cv.rect(cx - 24, cy - 31, 2, 62, c)
-    cv.rect(cx + 22, cy - 31, 2, 62, c)
-    cv.polygon([(cx + 10, cy - 31), (cx + 24, cy - 17), (cx + 10, cy - 17)], c)
-    cv.rect(cx - 16, cy - 22, 26, 3, c)
-    cv.rect(cx - 16, cy - 15, 26, 3, c)
-    cv.polygon(star_points(cx, cy + 10, 15, 6, 5, -math.pi / 2), accent2)
-
-
-def icon_ball(cv, cx, cy, c):
-    cv.circle(cx, cy, 28, c)
-    cv.circle(cx, cy, 25, WHITE)
-    cv.polygon(star_points(cx, cy, 10, 5, 5, -math.pi / 2), c)
+def icon_market(ox, oy):
+    fill_rect(ox, oy, 100, 100, (220, 252, 231))
+    green = (21, 128, 61)
+    cream = (255, 247, 224)
+    # Striped awning, built from radial wedges.
     for i in range(5):
-        a = -math.pi / 2 + math.pi / 5 + i * 2 * math.pi / 5
-        bx = cx + 18 * math.cos(a)
-        by = cy + 18 * math.sin(a)
-        cv.polygon(star_points(bx, by, 7, 3.5, 5, a + math.pi / 2), c)
-        x0 = cx + 10 * math.cos(a - math.pi / 5)
-        y0 = cy + 10 * math.sin(a - math.pi / 5)
-        x1 = cx + 16 * math.cos(a)
-        y1 = cy + 16 * math.sin(a)
-        cv.thick_line(int(x0), int(y0), int(x1), int(y1), 2, c)
+        x1 = 8 + i * 17
+        x2 = x1 + 17
+        color = green if i % 2 == 0 else cream
+        fill_poly([(ox + 50, oy + 8), (ox + x1, oy + 33),
+                   (ox + x2, oy + 33)], color)
+    for i in range(5):
+        cx = 12 + i * 19
+        color = green if i % 2 == 0 else cream
+        fill_circle(ox + cx, oy + 33, 7, color)
+    # Poles and table.
+    fill_rect(ox + 17, oy + 33, 4, 55, (146, 64, 14))
+    fill_rect(ox + 79, oy + 33, 4, 55, (146, 64, 14))
+    fill_rect(ox + 11, oy + 63, 78, 8, (146, 64, 14))
+    fill_rect(ox + 16, oy + 71, 68, 21, (180, 83, 9))
+    # Produce and crates on the stall.
+    fill_rect(ox + 23, oy + 49, 17, 13, (249, 115, 22))
+    fill_rect(ox + 43, oy + 45, 18, 17, (234, 179, 8))
+    fill_rect(ox + 64, oy + 51, 15, 11, (21, 128, 61))
+    for px, py in ((27, 50), (35, 50), (47, 46), (55, 46), (68, 52), (75, 52)):
+        fill_circle(ox + px, oy + py, 2, cream)
+    draw_line(ox + 8, oy + 95, ox + 92, oy + 95, (22, 101, 52), 3)
 
 
-def icon_mosaic(cv, cx, cy, c, accent2):
-    cv.polygon(star_points(cx, cy, 31, 13, 8, math.pi / 8), c)
-    cv.polygon(star_points(cx, cy, 19, 8, 8, math.pi / 8), WHITE)
-    cv.polygon(star_points(cx, cy, 11, 5, 8, math.pi / 8), accent2)
+def icon_mosaic(ox, oy):
+    fill_rect(ox, oy, 100, 100, (204, 251, 241))
+    tiles = [
+        (15, 118, 110), (234, 88, 12), (255, 237, 213), (13, 148, 136),
+        (245, 158, 11), (15, 118, 110), (255, 237, 213), (234, 88, 12),
+    ]
+    # Mosaic field.
+    for row in range(4):
+        for col in range(4):
+            fill_rect(ox + col * 25, oy + row * 25, 24, 24,
+                      tiles[(row * 3 + col) % len(tiles)])
+    # Eight-point zellige star.
+    fill_poly(star_polygon(ox + 50, oy + 50, 39, 17, 8), (69, 26, 3))
+    fill_poly(star_polygon(ox + 50, oy + 50, 35, 14, 8), (255, 247, 237))
+    fill_circle(ox + 50, oy + 50, 10, (234, 88, 12))
+    fill_poly(star_polygon(ox + 50, oy + 50, 6, 2, 8), (15, 118, 110))
+
+
+def icon_football(ox, oy):
+    fill_rect(ox, oy, 100, 100, (224, 242, 254))
+    fill_rect(ox, oy + 78, 100, 22, (134, 239, 172))
+    draw_line(ox, oy + 78, ox + 100, oy + 78, WHITE, 2)
+    draw_line(ox + 50, oy + 78, ox + 50, oy + 100, WHITE, 2)
+    fill_circle(ox + 50, oy + 50, 40, (30, 41, 59))
+    fill_circle(ox + 50, oy + 50, 36, WHITE)
+    ink = (17, 24, 39)
+    center = regular_polygon(ox + 50, oy + 50, 12, 5, -90)
+    fill_poly(center, ink)
+    for i in range(5):
+        a = math.radians(-90 + i * 72)
+        px = ox + 50 + 26 * math.cos(a)
+        py = oy + 50 + 26 * math.sin(a)
+        fill_poly(regular_polygon(px, py, 7, 5, -90 + i * 72), ink)
+    for i in range(5):
+        a = math.radians(-90 + i * 72)
+        x1 = ox + 50 + 12 * math.cos(a)
+        y1 = oy + 50 + 12 * math.sin(a)
+        x2 = ox + 50 + 19 * math.cos(a)
+        y2 = oy + 50 + 19 * math.sin(a)
+        draw_line(x1, y1, x2, y2, ink, 2)
+    fill_circle(ox + 50, oy + 89, 9, (22, 101, 52))
+
+
+ICONS = {
+    "jet": icon_jet,
+    "mine": icon_mine,
+    "tunnel": icon_tunnel,
+    "whitehouse": icon_whitehouse,
+    "radiation": icon_radiation,
+    "market": icon_market,
+    "mosaic": icon_mosaic,
+    "football": icon_football,
+}
 
 
 # ---------------------------------------------------------------------------
 # Content
 # ---------------------------------------------------------------------------
 
-DATE_TEXT = "SATURDAY 5 DECEMBER 2026"
-
 STORIES = [
     {
-        "region": "MIDDLE EAST", "kind": "CONFLICT",
-        "accent": (166, 56, 45),
-        "label": "US F-16 DOWN\nOVER STRAIT OF\nHORMUZ",
-        "sub": "PILOT RESCUED OFF\nOMAN; FRIENDLY FIRE",
+        "header": "MIDDLE EAST / CONFLICT",
+        "accent": (153, 27, 27),
         "icon": "jet",
+        "head": ("US F-16 DOWN", "IN HORMUZ"),
+        "sub": ("PILOT RESCUED; IRAN SAYS", "FRIENDLY FIRE"),
     },
     {
-        "region": "UNITED KINGDOM", "kind": "SECURITY",
-        "accent": (29, 76, 125),
-        "label": "MI6 CHIEF WARNS\nOF DANGER FROM\nTECH CHANGE",
-        "sub": "CALLS RISK\n'UNPRECEDENTED'",
-        "icon": "warning",
+        "header": "SOUTH ASIA / SECURITY",
+        "accent": (180, 83, 9),
+        "icon": "mine",
+        "head": ("MINE ATTACK", "IN PAKISTAN"),
+        "sub": ("FIVE KILLED; FOREIGN", "NATIONALS HELD"),
     },
     {
-        "region": "CHINA", "kind": "DISASTER",
-        "accent": (178, 36, 44),
-        "label": "HIGHWAY\nTUNNEL FIRE\nKILLS 26",
-        "label_scale": 5,
-        "sub": "DEADLY BLAZE",
-        "icon": "flame",
+        "header": "EAST ASIA / DISASTER",
+        "accent": (194, 65, 12),
+        "icon": "tunnel",
+        "head": ("CHINA TUNNEL", "FIRE KILLS 26"),
+        "sub": ("HIGHWAY TUNNEL", "FIRE DISASTER"),
     },
     {
-        "region": "PAKISTAN", "kind": "ATTACK",
-        "accent": (24, 108, 86),
-        "label": "MINE ATTACK\nKILLS AT LEAST\nFIVE",
-        "sub": "FOREIGN NATIONALS\nHELD HOSTAGE",
-        "icon": "helmet",
+        "header": "NORTH AMERICA / POLITICS",
+        "accent": (30, 64, 175),
+        "icon": "whitehouse",
+        "head": ("TRUMP NAMES", "MIKE WALTZ"),
+        "sub": ("WHITE HOUSE PRESS", "SECRETARY"),
     },
     {
-        "region": "UNITED STATES", "kind": "JUSTICE",
-        "accent": (44, 64, 108),
-        "label": "FORT HOOD\nKILLER EXECUTED",
-        "sub": "NIDAL HASAN SHOT\nBY FIRING SQUAD;\nFIRST IN DECADES",
-        "icon": "scales",
+        "header": "EUROPE / SCIENCE",
+        "accent": (109, 40, 217),
+        "icon": "radiation",
+        "head": ("FIVE DIE AT", "RUSSIAN SITE"),
+        "sub": ("NUCLEAR ARMS", "CENTRE"),
     },
     {
-        "region": "ETHIOPIA", "kind": "POLITICS",
-        "accent": (108, 68, 148),
-        "label": "ABIY AHMED\nIN LINE FOR\nPRESIDENCY",
-        "sub": "MAJOR CONSTITUTIONAL\nREFORM APPROVED",
-        "icon": "document",
+        "header": "AFRICA / ECONOMY",
+        "accent": (21, 128, 61),
+        "icon": "market",
+        "head": ("NIGERIA CRISIS", "STREET TRADING"),
+        "sub": ("CORPORATE WORKERS", "TURN TO STALLS"),
     },
     {
-        "region": "FRANCE", "kind": "FOOTBALL",
-        "accent": (20, 113, 105),
-        "label": "PSG MAKE IT 10\nWINS IN A ROW",
-        "sub": "LIGUE 1 VICTORY\nAT TOULOUSE",
-        "icon": "ball",
-    },
-    {
-        "region": "NORTH AFRICA", "kind": "CULTURE",
-        "accent": (165, 99, 32),
-        "label": "UNESCO ADDS\nZELLIGE MOSAIC",
-        "sub": "TO HERITAGE LIST;\nALGERIA-MOROCCO\nTENSIONS REIGNITED",
+        "header": "NORTH AFRICA / CULTURE",
+        "accent": (15, 118, 110),
         "icon": "mosaic",
+        "head": ("ZELLIGE JOINS", "UNESCO LIST"),
+        "sub": ("MOSAIC ART REIGNITES", "ALGERIA-MOROCCO TENSIONS"),
+    },
+    {
+        "header": "SPORT / FOOTBALL",
+        "accent": (190, 18, 60),
+        "icon": "football",
+        "head": ("PSG MAKE IT 10", "WINS IN A ROW"),
+        "sub": ("VICTORY AT TOULOUSE", "IN LIGUE 1"),
     },
 ]
 
-TICKER_LINES = [
-    "TRUMP NAMES MIKE WALTZ PRESS SECRETARY  |  CUBA WILL SOON BE 'FREE'",
-    "HUANG SAID 'I DON'T KNOW' 100+ TIMES  |  5 DIE AT RUSSIAN NUCLEAR ARMS",
-    "MACRON DEFENDS LEGACY  |  FRANCE HALVES RUSSIAN TOURIST VISAS",
-    "NIGERIA: WORKERS TURN TO STREET TRADING  |  PAPUA UNREST IN INDONESIA",
+TICKER = [
+    "CUBA: TRUMP SAYS IT WILL SOON BE FREE // FRANCE HALVES RUSSIAN VISAS",
+    "ETHIOPIA REFORM CLEARS PATH TO PRESIDENCY // MI6 CHIEF WARNS ON TECH",
+    "BILLIE HOLIDAY PARDONED // PAPUA UNREST: INDEPENDENCE CLAIMS",
 ]
 
 
 # ---------------------------------------------------------------------------
-# Card / page drawing
+# Layout
 # ---------------------------------------------------------------------------
 
-def draw_card(cv, story, x, y, w, h):
+CARD_X = (24, 520)
+CARD_TOP = 168
+CARD_W = 480
+CARD_H = 170
+CARD_GAP_Y = 12
+HEADER_H = 30
+HEAD_SCALE = 4
+HEAD_LINE = 34
+SUB_SCALE = 2
+SUB_LINE = 20
+TEXT_X_OFF = 128
+TEXT_W = 340
+DATE_TEXT = "5 DECEMBER 2026"
+
+
+def draw_masthead():
+    fill_rect(0, 0, W, H, PAPER)
+    fill_rect(0, 0, W, 12, RED)
+    draw_text(28, 20, "GLOBAL EDITION", 2, MUTED)
+    right = "THE DAY IN 8 STORIES"
+    draw_text(W - 28 - text_width(right, 2), 20, right, 2, MUTED)
+
+    fill_rect(0, 38, W, 108, NAVY)
+    fill_rect(0, 144, W, 2, RED)
+    draw_text(28, 64, "WORLD NEWS", 8, WHITE)
+    fill_rect(28, 128, 150, 4, GOLD)
+
+    block_x = 600
+    block_y = 52
+    block_w = 392
+    block_h = 80
+    fill_rect(block_x, block_y, block_w, block_h, GOLD)
+    draw_rect_outline(block_x, block_y, block_w, block_h, INK, 2)
+    date_x = block_x + (block_w - text_width(DATE_TEXT, 4)) // 2
+    draw_text(date_x, 64, DATE_TEXT, 4, INK)
+    weekday = "SATURDAY"
+    draw_text(block_x + (block_w - text_width(weekday, 2)) // 2, 103, weekday, 2, NAVY)
+
+    fill_rect(24, 154, W - 48, 2, INK)
+    fill_rect(24, 159, W - 48, 1, INK)
+
+
+def draw_story_card(x, y, story):
+    fill_rect(x + 5, y + 5, CARD_W, CARD_H, SHADOW)
+    fill_rect(x, y, CARD_W, CARD_H, CARD)
+    draw_rect_outline(x, y, CARD_W, CARD_H, INK, 2)
+
     accent = story["accent"]
+    fill_rect(x + 2, y + 2, CARD_W - 4, HEADER_H - 4, accent)
+    fill_rect(x + 2, y + HEADER_H - 4, CARD_W - 4, 2, blend(accent, INK, 0.35))
+    require_fit(story["header"], 2, CARD_W - 32, "card header")
+    draw_text(x + 12, y + 8, story["header"], 2, WHITE)
 
-    # shadow, card, border, header
-    cv.rect(x + 4, y + 5, w, h, SHADOW)
-    cv.rect(x, y, w, h, accent)
-    cv.rect(x + 2, y + 2, w - 4, h - 4, WHITE)
+    ox = x + 14
+    oy = y + 44
+    ICONS[story["icon"]](ox, oy)
 
-    header_h = 24
-    cv.rect(x + 2, y + 2, w - 4, header_h, accent)
-
-    region = story["region"]
-    kind = story["kind"]
-    reg_w = text_width(region, 3)
-    kind_w = text_width(kind, 3)
-    draw_text(cv, region, x + 14, y + 3, 3, WHITE)
-    draw_text(cv, kind, x + w - 14 - kind_w, y + 3, 3, CREAM)
-    if x + 14 + reg_w + 10 > x + w - 14 - kind_w:
-        raise ValueError("header text collision on %s" % region)
-
-    # pictogram panel
-    icon_r = 45
-    icon_cx = x + 10 + icon_r
-    icon_cy = y + 26 + (h - 26) // 2
-    icon_panel(cv, icon_cx, icon_cy, icon_r, accent)
-
-    if story["icon"] == "jet":
-        icon_jet(cv, icon_cx, icon_cy, accent)
-    elif story["icon"] == "warning":
-        icon_warning(cv, icon_cx, icon_cy, accent)
-    elif story["icon"] == "flame":
-        icon_flame(cv, icon_cx, icon_cy, accent, AMBER)
-    elif story["icon"] == "helmet":
-        icon_helmet(cv, icon_cx, icon_cy, accent, AMBER)
-    elif story["icon"] == "scales":
-        icon_scales(cv, icon_cx, icon_cy, accent)
-    elif story["icon"] == "document":
-        icon_document(cv, icon_cx, icon_cy, accent, AMBER)
-    elif story["icon"] == "ball":
-        icon_ball(cv, icon_cx, icon_cy, accent)
-    elif story["icon"] == "mosaic":
-        icon_mosaic(cv, icon_cx, icon_cy, accent, AMBER)
-
-    # text block
-    text_x = x + 110
-    text_w = w - 110 - 10
-    body_y = y + 26
-    body_h = h - 26
-
-    label_scale = story.get("label_scale", 4)
-    label_max = 12 if label_scale == 5 else 15
-    label_lh = 36 if label_scale == 5 else 30
-    label_lines = wrap_text(story["label"], label_max, 3)
-    sub_lines = wrap_text(story["sub"], 20, 3)
-    sub_scale = 3
-    sub_lh = 24
-    gap = 6 if sub_lines else 0
-    total = len(label_lines) * label_lh + gap + len(sub_lines) * sub_lh
-    if total > body_h - 14:
-        raise ValueError("text block too tall on %s" % story["region"])
-
-    ty = body_y + (body_h - total) // 2
-    ty = draw_lines(cv, label_lines, text_x, ty, label_scale, label_lh, INK, text_w)
-    ty += gap
-    draw_lines(cv, sub_lines, text_x, ty, sub_scale, sub_lh, GRAY, text_w)
+    tx = x + TEXT_X_OFF
+    ty = y + 44
+    if len(story["head"]) != 2 or len(story["sub"]) != 2:
+        raise ValueError("each story needs two headline and two sub lines")
+    for line in story["head"]:
+        require_fit(line, HEAD_SCALE, TEXT_W, "headline")
+        draw_text(tx, ty, line, HEAD_SCALE, INK)
+        ty += HEAD_LINE
+    ty += 8
+    for line in story["sub"]:
+        require_fit(line, SUB_SCALE, TEXT_W, "sub-line")
+        draw_text(tx, ty, line, SUB_SCALE, SUB)
+        ty += SUB_LINE
+    if ty > y + CARD_H - 8:
+        raise ValueError("card text overflows: %r" % story["header"])
 
 
-def draw_page(cv):
-    # newsprint background
-    cv.rect(0, 0, W, H, PAPER)
+def draw_ticker():
+    y = 896
+    h = 104
+    fill_rect(24, y, W - 48, h, NAVY)
+    fill_rect(24, y, W - 48, 4, RED)
+    draw_text(40, y + 12, "MORE HEADLINES", 2, GOLD)
+    ty = y + 38
+    inner = W - 48 - 32
+    for line in TICKER:
+        require_fit(line, 2, inner, "ticker")
+        draw_text(40, ty, line, 2, WHITE)
+        ty += 22
+    if (ty - 22) + 14 > y + h - 4:
+        raise ValueError("ticker overflows")
 
-    # masthead
-    mast_h = 76
-    cv.rect(0, 0, W, mast_h, NAVY)
-    cv.rect(0, mast_h - 5, W, 5, RED)
 
-    draw_text(cv, "WORLD NEWS", 24, 13, 7, CREAM)
-
-    right1 = "GLOBAL EDITION"
-    right2 = "8 STORIES TODAY"
-    draw_text(cv, right1, W - 24 - text_width(right1, 3), 14, 3, AMBER)
-    draw_text(cv, right2, W - 24 - text_width(right2, 3), 40, 3, CREAM)
-
-    # date band -- the only date on the page
-    date_y = 76
-    date_h = 56
-    cv.rect(0, date_y, W, date_h, AMBER)
-    cv.rect(0, date_y, 24, date_h, RED)
-    cv.rect(W - 24, date_y, 24, date_h, RED)
-    ds = 6
-    dw = text_width(DATE_TEXT, ds)
-    draw_text(cv, DATE_TEXT, (W - dw) // 2, date_y + (date_h - 7 * ds) // 2, ds, NAVY)
-
-    # story grid
-    margin = 24
-    gap_x = 16
-    gap_y = 10
-    card_w = (W - 2 * margin - gap_x) // 2
-    card_h = 188
-    top = 138
-    for i, story in enumerate(STORIES):
-        col = i % 2
-        row = i // 2
-        x = margin + col * (card_w + gap_x)
-        y = top + row * (card_h + gap_y)
-        draw_card(cv, story, x, y, card_w, card_h)
-
-    # ticker
-    ticker_y = 928
-    ticker_h = H - ticker_y
-    cv.rect(0, ticker_y, W, ticker_h, NAVY)
-    cv.rect(0, ticker_y, W, 4, RED)
-    draw_text(cv, "ALSO TODAY", 24, ticker_y + 9, 2, AMBER)
-
-    ticker_line_h = 15
-    ty = ticker_y + 29
-    draw_lines(cv, TICKER_LINES, 24, ty, 2, ticker_line_h, CREAM, W - 48)
+def render():
+    draw_masthead()
+    for index, story in enumerate(STORIES):
+        row = index // 2
+        col = index % 2
+        draw_story_card(CARD_X[col], CARD_TOP + row * (CARD_H + CARD_GAP_Y), story)
+    draw_ticker()
 
 
 # ---------------------------------------------------------------------------
 # PNG writer
 # ---------------------------------------------------------------------------
 
-def write_png(path, cv):
+def write_png(path):
     raw = bytearray()
-    for y in range(cv.h):
+    stride = W * 3
+    for y in range(H):
         raw.append(0)
-        start = y * cv.stride
-        raw.extend(cv.buf[start:start + cv.stride])
+        raw.extend(IMG[y * stride:(y + 1) * stride])
     compressed = zlib.compress(bytes(raw), 9)
 
     def chunk(tag, data):
-        return (struct.pack(">I", len(data)) + tag + data +
-                struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff))
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
 
-    ihdr = struct.pack(">IIBBBBB", cv.w, cv.h, 8, 2, 0, 0, 0)
-    with open(path, "wb") as f:
-        f.write(b"\x89PNG\r\n\x1a\n")
-        f.write(chunk(b"IHDR", ihdr))
-        f.write(chunk(b"IDAT", compressed))
-        f.write(chunk(b"IEND", b""))
-
-
-def _validate_no_stray_dates():
-    """Fail fast if any rendered text contains an unexpected date/year token."""
-    texts = [DATE_TEXT]
-    for s in STORIES:
-        texts.extend([s["region"], s["kind"], s["label"], s["sub"]])
-    texts.extend(TICKER_LINES)
-    for text in texts:
-        # Allow the canonical date string and the year 2026 as part of it only.
-        # Flag any other 4-digit year-like token.
-        for token in text.replace("\n", " ").split():
-            cleaned = token.strip("'.,:;|()!?")
-            if len(cleaned) == 4 and cleaned.isdigit() and cleaned != "2026":
-                raise ValueError("unexpected year token in text: %r" % token)
-        if "DECEMBER" in text.upper() and text != DATE_TEXT:
-            raise ValueError("unexpected month name outside date band: %r" % text)
+    png = b"\x89PNG\r\n\x1a\n"
+    png += chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0))
+    png += chunk(b"IDAT", compressed)
+    png += chunk(b"IEND", b"")
+    with open(path, "wb") as handle:
+        handle.write(png)
 
 
 def main():
+    render()
     out_dir = os.environ.get("OUT_DIR", "/output")
     os.makedirs(out_dir, exist_ok=True)
-    _validate_no_stray_dates()
-
-    cv = Canvas(W, H, PAPER)
-    draw_page(cv)
-    path = os.path.join(out_dir, "world-news-2026-12-05.png")
-    write_png(path, cv)
-    size = os.path.getsize(path)
-    print("%s (%d bytes)" % (path, size))
+    write_png(os.path.join(out_dir, OUT_NAME))
 
 
 if __name__ == "__main__":
